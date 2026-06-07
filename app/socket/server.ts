@@ -48,8 +48,15 @@ export const initSocket = (httpServer: ReturnType<typeof createServer>) => {
     });
 
     io.on("connection", (Socket) => {
-        console.log("user connected", (Socket as any).userId);
+        const userId = (Socket as any).userId;
+        console.log("user connected", userId);
         console.log(`socketId:${Socket.id}`);
+        
+        // Join personal global room for notifications
+        if (userId) {
+            Socket.join(`user_${userId}`);
+        }
+        
         registerChat(io, Socket);
     });
 };

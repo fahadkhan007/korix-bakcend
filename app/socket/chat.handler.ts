@@ -1,5 +1,5 @@
 import { Server , Socket } from 'socket.io'
-import { findMemberRole } from '../models/project.model.js'
+import { findMemberRole, findProjectById } from '../models/project.model.js'
 import { createMessage, createAiMessage, findConversationById } from '../models/chat.model.js'
 import { callAIService } from '../utils/ai.utils.js'
 import { handleAIAction } from './ai.handler.js'
@@ -58,6 +58,29 @@ export const registerChat=(io: Server, socket: Socket)=>{
             // 1. Emit the user's message immediately — don't make them wait for AI
             io.to(conversationId).emit("new-message", message);
 
+            // Emit notifications to all other project members
+            try {
+                const project = await findProjectById(conversation.projectId);
+                if (project && project.members) {
+                    const senderName = project.members.find(m => m.user.id === userId)?.user.name || 'User';
+                    project.members.forEach(member => {
+                        if (member.user.id !== userId) {
+                            io.to(`user_${member.user.id}`).emit("notification", {
+                                id: message.id,
+                                projectId: project.id,
+                                projectName: project.name,
+                                conversationId: conversation.id,
+                                senderName,
+                                content: message.content,
+                                createdAt: message.createdAt
+                            });
+                        }
+                    });
+                }
+            } catch (notifyErr) {
+                console.error("Failed to emit user notifications", notifyErr);
+            }
+
             // 2. Detect @KorixAI prefix and fire the AI flow asynchronously
             if (content.trim().toLowerCase().startsWith("@korixai")) {
                 const query = content.trim().replace(/^@korixai\s*/i, "");
@@ -85,6 +108,26 @@ export const registerChat=(io: Server, socket: Socket)=>{
 
                         io.to(conversationId).emit("ai-typing", { thinking: false });
                         io.to(conversationId).emit("new-message", aiMessage);
+
+                        // Emit notifications for AI reply to everyone
+                        try {
+                            const project = await findProjectById(conversation.projectId);
+                            if (project && project.members) {
+                                project.members.forEach(member => {
+                                    io.to(`user_${member.user.id}`).emit("notification", {
+                                        id: aiMessage.id,
+                                        projectId: project.id,
+                                        projectName: project.name,
+                                        conversationId: conversation.id,
+                                        senderName: 'KorixAI',
+                                        content: aiMessage.content,
+                                        createdAt: aiMessage.createdAt
+                                    });
+                                });
+                            }
+                        } catch (notifyErr) {
+                            console.error("Failed to emit AI notifications", notifyErr);
+                        }
 
                     } catch (err: any) {
                         console.error("[chat.handler] AI flow error:", err?.message ?? err);
